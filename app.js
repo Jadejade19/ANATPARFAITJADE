@@ -174,6 +174,15 @@ const status = q => { const p = PROG[q.id]; return !p ? "todo" : p.r ? "ok" : "k
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const plural = (n, s, p) => `${n} ${n > 1 ? (p || s + "s") : s}`;
 const cap = s => { s = String(s ?? ""); return s.charAt(0).toUpperCase() + s.slice(1); };
+// ---------- Sous la correction d'un QCM : la page du cours d'où vient la question + les images des muscles de la réponse ----------
+const pageKeys = src => { if (!src) return []; const [s, p] = src, k = s + "-" + p; if (D.imgs[k]) return [k];
+  const m = /^pa-(\w+)$/.exec(s); if (!m) return []; const pre = "palpa-" + m[1] + "-p" + p + "-"; return Object.keys(D.imgs).filter(x => x.startsWith(pre)); };
+function coursBox(q) {
+  const pages = pageKeys(q.src), noms = [...new Set(q.m ? q.m : [q.s, q.a])].filter(n => D.fiches[n] && D.fiches[n].cat === "muscle"), web = noms.filter(n => D.fiches[n].web && D.imgs[D.fiches[n].web[0]]);
+  const cours = pages.length ? `<details class="cours-q"><summary>📚 Ton cours : ${esc(srcText(q.src))}</summary><div class="pics big">${imgTags(pages)}</div></details>` : "";
+  const musc = noms.length ? `<details class="muscles-q"><summary>💪 ${noms.length > 1 ? `Les ${noms.length} muscles de la réponse` : "Le muscle de la réponse"}</summary><div class="mgal">${noms.map(n => `<a href="#/fiche/${encodeURIComponent(n)}">${D.fiches[n].web ? imgTags([D.fiches[n].web[0]]).replace('class="pic"', 'class="pic nozoom"') : ""}<span>${esc(cap(n))}</span></a>`).join("")}</div>${web.length ? `<p class="small">⚠ Images des muscles : hors cours (Wikimedia Commons, origine et auteur dans la fiche de chaque muscle). Touche un muscle pour ouvrir sa fiche.</p>` : ""}</details>` : "";
+  return cours + musc;
+}
 const srcText = src =>src ? `${D.sources[src[0]] || src[0]}, page ${src[1]} du PDF` : "";
 
 function questionsOf(tab, reg = SET.reg) {
@@ -571,7 +580,7 @@ function goodAnswer() { // une bonne réponse : série, croquette, cadeau, anima
     if (pool.length) { const a = pickOne(rigo.length && Math.random() < .25 ? rigo : pool); PET.got.push(a.id); PET.dayCount++; petCare(a.id); if (FLY(a)) PET.flyer ||= a.id; else PET.companion ||= a.id; PET.when[a.id] = Date.now(); out.pet = a.id; }
   }
   if (++PET.goodSinceKid >= PET.kidT) {
-    const pool = KIDS.filter(a => !PET.kids.includes(a.id)); PET.goodSinceKid = 0; PET.kidT = kidTarget();
+    const pool = KIDS.filter(a => !PET.kids.includes(a.id) && !a.patho); PET.goodSinceKid = 0; PET.kidT = kidTarget();
     if (pool.length) { const a = nextKid(pool); PET.kids.push(a.id); petCare(a.id); PET.kid ||= a.id; PET.when[a.id] = Date.now(); out.kid = a.id; }
   }
   if (++PET.good50 >= KIB50_EVERY) { PET.good50 = 0; DAILY.kibbles = (DAILY.kibbles || 0) + KIB50; out.kib50 = true; }
@@ -588,19 +597,20 @@ const COURAGE = ["Je crois en toi !", "Courage !", "Ne baisse pas les bras, tu v
 const kibToday = () => Math.min(KIB_DAY, Math.floor((DAILY.todayGood || 0) / KIB_EVERY));
 function feed(id = PET.companion) {
   syncDaily(); if (!id) return { msg: "Choisis d'abord un compagnon dans la ménagerie." };
+  if (pathoGrows(id)) return { msg: `Pas de croquettes pour ${ANIMAL_BY_ID[id].name} : ${ANIMAL_BY_ID[id].g === "f" ? "elle" : "il"} grandit à chaque bonne réponse sur sa pathologie !` };
   if (!(DAILY.kibbles > 0)) return { msg: kibToday() >= KIB_DAY ? "Plus de croquette : encore demain, et 20 au prochain niveau !" : `Plus de croquette : encore ${plural(KIB_EVERY - (DAILY.todayGood || 0) % KIB_EVERY, "bonne réponse", "bonnes réponses")} pour la prochaine.` };
   const c = petCare(id), tk = todayKey(); if (c.lastFedDay !== tk) c.fedToday = 0; else if (c.fedToday === undefined) c.fedToday = 1;
   if (c.fedToday >= FEED_MAX) return { msg: isHuman(id) ? "Bien nourri pour aujourd'hui ! Tu peux nourrir un autre enfant." : "Il a assez mangé pour aujourd'hui ! Tu peux nourrir un autre animal." };
   DAILY.kibbles--; c.lastFedDay = tk; c.fedToday++; c.fedDays = (c.fedDays || 0) + 1; c.happiness = Math.min(100, (c.happiness || 0) + 10); const st0 = stepsOf(id), grew = st0.includes(c.fedDays) ? [c.fedDays, stageName(id, st0.indexOf(c.fedDays))] : null;
   const human = isHuman(id); let baby = false; if (!human && c.fedDays % FEED_FOR_BABY === 0 && (c.babies || 0) < MAX_BABIES) { c.babies = (c.babies || 0) + 1; baby = true; }
   save(K_DAILY, DAILY); save(K_PET, PET);
-  return { ok: true, baby, grew: !!grew, msg: human && grew ? `🎉 ${ANIMAL_BY_ID[id].name} a grandi : ${stageName(id, kidStage(c.fedDays))} !` : baby ? `🍼 Un bébé ${ANIMAL_BY_ID[id].name.toLowerCase()} est né !${grew ? ` Et ton compagnon a grandi : ${grew[1]} !` : ""}` : grew ? `🎉 Il a grandi ! Le voilà ${grew[1]} !` : `Miam ! Bonheur : ${c.happiness} %` };
+  return { ok: true, baby, grew: !!grew, msg: human && grew ? `🎉 ${ANIMAL_BY_ID[id].name} a grandi : ${stageName(id, kidStage(c.fedDays, id))} !` : baby ? `🍼 Un bébé ${ANIMAL_BY_ID[id].name.toLowerCase()} est né !${grew ? ` Et ton compagnon a grandi : ${grew[1]} !` : ""}` : grew ? `🎉 Il a grandi ! Le voilà ${grew[1]} !` : `Miam ! Bonheur : ${c.happiness} %` };
 }
 // taille : celle de l'espèce, puis 5 paliers de croissance selon les croquettes mangées ; les bébés grandissent avec celles de leur parent
 const STAGES = [[0, "tout jeune"], [3, "petit"], [8, "adulte"], [15, "grand"], [25, "géant"]];
 const isHuman = id => !!(ANIMAL_BY_ID[id] && ANIMAL_BY_ID[id].o && ANIMAL_BY_ID[id].o.human); // les bébés humains n'ont pas de petits : ils grandissent
-const kidStage = n => { let k = 0; ART.HFED.forEach((f, i) => { if (n >= f) k = i; }); return k; };
-const stgOf = id => { const n = (PET.care[id] || {}).fedDays || 0; return isHuman(id) ? kidStage(n) : stageOf(n); }, stepsOf = id => isHuman(id) ? ART.HFED : STAGES.map(s => s[0]);
+const kidStage = (n, id) => { let k = 0; (id && pathoGrows(id) ? PFED : ART.HFED).forEach((f, i) => { if (n >= f) k = i; }); return k; }; // enfants des pathologies : seuils en bonnes réponses (patho-vue.js)
+const stgOf = id => { const n = (PET.care[id] || {}).fedDays || 0; return isHuman(id) ? kidStage(n, id) : stageOf(n); }, stepsOf = id => isHuman(id) ? (pathoGrows(id) ? PFED : ART.HFED) : STAGES.map(s => s[0]);
 const stageName = (id, k) => isHuman(id) ? (ANIMAL_BY_ID[id].ages || ART.HSTAGES)[k] : STAGES[k][1];
 const stageOf = n => { let k = 0; STAGES.forEach((s, i) => { if (n >= s[0]) k = i; }); return k; };
 // près du corps : écarts de taille doux entre espèces et entre paliers, jamais en dessous de 0,83
@@ -786,7 +796,8 @@ function viewQuiz() {
       ${S.lvUp ? `<a class="unlock" href="#/corps"><span class="lvbadge">${S.lvUp}</span><span><b>Niveau ${S.lvUp} !</b><span class="small">${esc(title(S.lvUp))} · +${KIB_LEVEL} croquettes</span></span></a>` : ""}
       ${good ? "" : `<div class="expl"><b>Réponse attendue :</b> ${esc(cap(q.m ? S.opts.filter(o => q.m.includes(o)).join(" ; ") : q.a))}</div>`}
       ${q.m && q.m.length > S.opts.filter(o => q.m.includes(o)).length ? `<div class="expl"><b>Liste complète du cours :</b> ${esc(q.a)}</div>` : ""}
-      ${q.x ? `<div class="expl">${esc(q.x)}</div>` : ""}<div class="small src">📄 Source : ${esc(srcText(q.src))}</div>
+      ${q.x ? `<div class="expl">${esc(q.x)}</div>` : ""}${pageKeys(q.src).length ? "" : `<div class="small src">📄 Source : ${esc(srcText(q.src))}</div>`}
+      ${coursBox(q)}
       ${f ? `<details><summary>Fiche complète : ${esc(cap(q.s))}</summary>${webImg(f)}${galImg(f)}${trajets(q.s)}${ficheList(f)}${palpaBlocks(f)}${f.imgs && f.imgs.length ? `<details><summary>📑 Photos du cours (${f.imgs.length})</summary><div class="pics big">${imgTags(f.imgs)}</div></details>` : ""}</details>` : ""}
       <div class="actions sticky"><button class="primary grow" data-act="next" id="nextBtn">${S.pos + 1 < S.ids.length ? "Question suivante →" : "Voir le bilan"}</button></div>`;
   }
@@ -1017,11 +1028,11 @@ const kidLeft = () => Math.max(1, PET.kidT - PET.goodSinceKid);
 function kidCard(kid, ask) { // la carte de l'enfant choisi (pages Corps et Garderie)
   if (!kid) return PET.kids.length ? `<p class="small">Choisis l'enfant que tu gardes.</p><a class="btn primary" href="#/garderie">Ouvrir la garderie</a>` : `<p class="small">Ton premier enfant arrive à la garderie dans ${plural(kidLeft(), "bonne réponse", "bonnes réponses")}.</p>`;
   const c = petCare(kid.id), st = stgOf(kid.id), F = stepsOf(kid.id);
-  return `<div class="petcard kidcard"><div class="petbig">${petSvg(kid, "pet-svg lg" + joyCls(kid.id))}</div><div class="petinfo"><b>${esc(kid.name)}</b>
+  return `<div class="petcard kidcard"><div class="petbig">${petSvg(kid, "pet-svg lg" + joyCls(kid.id))}</div><div class="petinfo"><b>${esc(kid.name)}</b>${kid.patho ? `<a class="small" href="#/patho/${kid.id}">${kid.patho.ico} ${esc(kid.patho.titre)} · voir son décor</a>` : ""}
     <span class="joyrow">${FACE(c.happiness || 0)}<span class="xpbar joy"><i style="width:${c.happiness || 0}%"></i></span></span>
-    <span class="stages" aria-label="Âge : ${stageName(kid.id, st)}">${F.map((x, k) => `<i class="${k <= st ? "on" : ""}"></i>`).join("")}</span><span class="ager kc">${parkBtn(kid.id)}<span class="small">${inPark(kid.id) ? "dans le parc" : "pas dans le parc"}</span></span><span class="small">Âge : <b>${stageName(kid.id, st)}</b>${st < F.length - 1 ? ` · ${plural(F[st + 1] - (c.fedDays || 0), "croquette")} avant ses ${stageName(kid.id, st + 1)}` : " · a fini de grandir !"}</span>
+    <span class="stages" aria-label="Âge : ${stageName(kid.id, st)}">${F.map((x, k) => `<i class="${k <= st ? "on" : ""}"></i>`).join("")}</span><span class="ager kc">${parkBtn(kid.id)}<span class="small">${inPark(kid.id) ? "dans le parc" : "pas dans le parc"}</span></span><span class="small">Âge : <b>${stageName(kid.id, st)}</b>${st < F.length - 1 ? ` · ${pathoGrows(kid.id) ? plural(F[st + 1] - (c.fedDays || 0), "bonne réponse", "bonnes réponses") : plural(F[st + 1] - (c.fedDays || 0), "croquette")} avant ses ${stageName(kid.id, st + 1)}` : " · a fini de grandir !"}</span>
     <p class="small candyrow">${CANDY} <span><b>${plural(PET.candy, "bonbon")}</b>${askNote(kid.id, ask)}</span></p>
-    <div class="petacts k3"><button data-act="feedPet" data-id="${kid.id}" title="Donner une croquette">${ICO.bowl}<span>Nourrir (${DAILY.kibbles || 0})</span></button>${ask && route()[0] !== "corps" ? `<button data-act="ask">${ICO.play}<span>Sa question</span></button>` : `<a href="#/garderie" title="Changer d'enfant">${ICO.swap}<span>Changer</span></a>`}<button data-act="setKid" data-id="${kid.id}" data-off="1" title="Ramener à la garderie">${ICO.bed}<span>Raccompagner</span></button></div></div></div>`;
+    <div class="petacts k3">${pathoGrows(kid.id) ? `<a href="#/patho/${kid.id}" title="Il grandit quand tu réponds à ses questions">💬<span>Ses questions</span></a>` : `<button data-act="feedPet" data-id="${kid.id}" title="Donner une croquette">${ICO.bowl}<span>Nourrir (${DAILY.kibbles || 0})</span></button>`}${ask && route()[0] !== "corps" ? `<button data-act="ask">${ICO.play}<span>Sa question</span></button>` : `<a href="#/garderie" title="Changer d'enfant">${ICO.swap}<span>Changer</span></a>`}<button data-act="setKid" data-id="${kid.id}" data-off="1" title="Ramener à la garderie">${ICO.bed}<span>Raccompagner</span></button></div></div></div>`;
 }
 const kidOrder = () => { const o = (PET.korder || []).filter(id => PET.kids.includes(id)); return [...o, ...PET.kids.filter(id => !o.includes(id))]; }; // l'ordre choisi par le joueur (au départ : l'ordre d'arrivée)
 function kidList(all) {
@@ -1031,7 +1042,7 @@ function kidList(all) {
 }
 function kidCards() {
   const L = kidList(), mv = KF.move;
-  return (L.slice(0, KF.n).map((a, i) => { const on = PET.kid === a.id; return `<div class="mcard ${on ? "comp" : ""}"><button class="fav ${PET.fav[a.id] ? "on" : ""}" data-act="fav" data-id="${a.id}" aria-label="Favori" aria-pressed="${!!PET.fav[a.id]}">${PET.fav[a.id] ? "♥" : "♡"}</button><div class="top">${petSvg(a)}</div><b>${esc(a.name)}</b><span class="ager"><span class="small">${stageName(a.id, stgOf(a.id))}</span>${parkBtn(a.id)}</span>${mv ? `<div class="mvrow"><button data-act="kMv" data-id="${a.id}" data-d="-99" aria-label="Tout au début">⇤</button><button data-act="kMv" data-id="${a.id}" data-d="-1" aria-label="Avancer">◀</button><button data-act="kMv" data-id="${a.id}" data-d="1" aria-label="Reculer">▶</button></div>` : `${feedBtn(a.id, "margin-top:auto")}<button class="sm ${on ? "primary" : ""}" style="margin-top:4px" data-act="setKid" data-id="${a.id}" ${on ? 'data-off="1"' : ""}>${on ? "⭐ Je garde cet enfant" : "Garder cet enfant"}</button>`}</div>`; }).join("") || `<p class="small">Aucun enfant ici pour l'instant.</p>`) + (L.length > KF.n ? `<button class="more" data-act="kMore">Voir plus (${L.length - KF.n})</button>` : "");
+  return (L.slice(0, KF.n).map((a, i) => { const on = PET.kid === a.id; return `<div class="mcard ${on ? "comp" : ""}"><button class="fav ${PET.fav[a.id] ? "on" : ""}" data-act="fav" data-id="${a.id}" aria-label="Favori" aria-pressed="${!!PET.fav[a.id]}">${PET.fav[a.id] ? "♥" : "♡"}</button><div class="top">${a.patho ? `<a href="#/patho/${a.id}" title="Voir son décor">${petSvg(a)}</a>` : petSvg(a)}</div><b>${esc(a.name)}</b>${a.patho ? `<a class="small" href="#/patho/${a.id}">${a.patho.ico} ${esc(a.patho.titre)}</a>` : ""}<span class="ager"><span class="small">${stageName(a.id, stgOf(a.id))}</span>${parkBtn(a.id)}</span>${mv ? `<div class="mvrow"><button data-act="kMv" data-id="${a.id}" data-d="-99" aria-label="Tout au début">⇤</button><button data-act="kMv" data-id="${a.id}" data-d="-1" aria-label="Avancer">◀</button><button data-act="kMv" data-id="${a.id}" data-d="1" aria-label="Reculer">▶</button></div>` : `${feedBtn(a.id, "margin-top:auto")}<button class="sm ${on ? "primary" : ""}" style="margin-top:4px" data-act="setKid" data-id="${a.id}" ${on ? 'data-off="1"' : ""}>${on ? "⭐ Je garde cet enfant" : "Garder cet enfant"}</button>`}</div>`; }).join("") || `<p class="small">Aucun enfant ici pour l'instant.</p>`) + (L.length > KF.n ? `<button class="more" data-act="kMore">Voir plus (${L.length - KF.n})</button>` : "");
 }
 // ---------- Le parc : tous les enfants en même temps, on s'y promène et on zoome ----------
 const PK = { W: 3600, H: 2266, z: 0, x: 1800, y: 1133, T: 0, sel: null, kids: new Map(), spr: new Map(), bg: null, raf: 0, queue: [], isp: new Map(), edit: false, isel: -1, th: null };
@@ -1211,7 +1222,7 @@ function mspGifts() {
   const W = [cas && plural(cas, "cas clinique terminé", "cas cliniques terminés"), app && plural(app, "fiche apprise", "fiches apprises"), items.length && plural(items.length, "fiche maîtrisée", "fiches maîtrisées")].filter(Boolean);
   setTimeout(() => toast(`🩺 <b>Appli MSP : ${esc(W.join(", "))} !</b><br>${kib ? `🥣 +${kib} croquette${kib > 1 ? "s" : ""}` : ""}${kib && items.length ? " · " : ""}${items.length ? `🎁 ${items.map(([pid, it]) => esc(PARC.byId[it].n) + (N[pid] ? " (" + esc(N[pid]) + ")" : "")).join(", ")} dans la réserve de ton parc` : ""}`, "ok"), 2600);
 }
-const APPS = [["../quemsp/", "🩺", "Révisions MSP", "Pathologies, cours d'origine, QCM, cas cliniques, examens blancs"], ["../ortho-4e/", "🦴", "Kiné ortho", "Cours de Mme Desmet et de M. Papalia, QCM, bilans, annales"]];
+const APPS = [["../MSPARFAITJADE/", "🩺", "Révisions MSP", "Pathologies, cours d'origine, QCM, cas cliniques, examens blancs"], ["../OTRPARFAITJADE/", "🦴", "Kiné ortho", "Cours de Mme Desmet et de M. Papalia, QCM, bilans, annales"]];
 const appsLinks = () => APPS.map(([h, i, t, d]) => `<a class="card mspentry" href="${h}"><span class="ri">${i}</span><span><b>${t}</b><span class="small">${d}. Chaque bonne réponse te fait gagner des croquettes, des animaux et des enfants ici.</span></span><span class="go" aria-hidden="true">›</span></a>`).join("");
 function appsCard() {
   const S = load("kine_shared_progress", {}) || {}, M = load(K_MSP, {}) || {}, nO = OCAD.filter(c => PET.park.won["o|" + c.id]).length, nM = Object.keys(PET.park.mwon || {}).length;
@@ -1244,7 +1255,7 @@ function viewGarderie() {
   syncDaily(); const n = PET.kids.length, ask = dailyAsk(), kid = ANIMAL_BY_ID[PET.kid], so = PET.ksort || "arr";
   if (!n) return `<section class="card empty"><h2>La garderie</h2>${parkView()}<p>${KIDS.length} enfants t'attendent !</p><p class="small">Le premier arrive dans ${plural(kidLeft(), "bonne réponse", "bonnes réponses")}, puis un toutes les 10 à 20 bonnes réponses.</p><a class="btn primary" href="#/g">Commencer une série</a></section>`;
   const F = [["all", `Tous (${n})`], ["s", "Petits"], ["m", "Moyens"], ["l", "Grands"], ["fav", `Favoris (${PET.kids.filter(id => PET.fav[id]).length})`], ["in", `Dans le parc (${parkN()})`], ["out", `Hors du parc (${n - parkN()})`]], SO = [["arr", "Ordre d'arrivée"], ["mine", "Mon ordre"], ["filles", "Filles d'abord"], ["gars", "Garçons d'abord"], ["age", "Âge"], ["name", "Nom (A à Z)"]], GE = [["f", "Filles"], ["m", "Garçons"], ["n", "Prénoms mixtes"]];
-  return `<section class="card"><h2>La garderie</h2><p class="big">${n} / ${KIDS.length} enfants <span class="small" id="parkn">· ${parkN()} dans le parc</span></p><div class="xpbar"><i style="width:${pct(n, KIDS.length)}%"></i></div>${n < KIDS.length ? `<p class="small">Prochain enfant dans ${plural(kidLeft(), "bonne réponse", "bonnes réponses")}.</p>` : ""}${parkView()}</section>
+  return `<a class="card mspentry" href="#/patho"><span class="ri">🏥</span><span><b>Les enfants des pathologies</b><span class="small">${PKIDS().filter(k => PET.kids.includes(k.id)).length} / ${PKIDS().length} · gagnés avec tes applis MSP et ortho</span></span><span class="go">›</span></a><section class="card"><h2>La garderie</h2><p class="big">${n} / ${KIDS.length} enfants <span class="small" id="parkn">· ${parkN()} dans le parc</span></p><div class="xpbar"><i style="width:${pct(n, KIDS.length)}%"></i></div>${n < KIDS.length ? `<p class="small">Prochain enfant dans ${plural(kidLeft(), "bonne réponse", "bonnes réponses")}.</p>` : ""}${parkView()}</section>
   ${parkShop()}
   <section class="card"><h2>L'enfant que je garde</h2>${kidCard(kid, ask)}</section>
   <details class="card fold" id="klist" ${OPENS.klist ? "open" : ""}><summary>Tous les enfants <span class="small">${n}</span></summary>${OPENS.klist ? `<div class="chips">${F.map(([k, l]) => `<button data-act="kF" data-k="${k}" class="${KF.f === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="chips">${GE.map(([k, l]) => `<button data-act="kG" data-k="${k}" class="${KF.g === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="mfilter"><input type="search" id="ksearch" placeholder="Rechercher un enfant…" value="${esc(KF.q)}"><select id="ksort" aria-label="Trier par">${SO.map(([k, l]) => `<option value="${k}" ${so === k ? "selected" : ""}>${l}</option>`).join("")}</select><button class="sm ${KF.move ? "primary" : ""}" data-act="kMove">${KF.move ? "✔ Terminé" : "Réorganiser"}</button></div><div class="actions"><button class="sm" data-act="kAll" data-d="1">+ Tous dans le parc</button><button class="sm" data-act="kAll" data-d="0">− Vider le parc</button></div>
@@ -1270,6 +1281,7 @@ function render() {
     else if (p0 === "corps") { title = "Mon corps d'anat"; html = viewCorps(); }
     else if (p0 === "menagerie") { title = "Ma ménagerie"; html = viewMenagerie(); }
     else if (p0 === "garderie") { title = "La garderie"; html = viewGarderie(); }
+    else if (p0 === "patho") { title = p1 && ANIMAL_BY_ID[p1] ? ANIMAL_BY_ID[p1].patho.titre : "Enfants des pathologies"; html = p1 ? viewPatho(p1) : viewPathoList(); }
     else if (p0 === "sync") { MSG = importWidget(p1 || ""); history.replaceState(null, "", "#/widget"); title = "Widget"; html = viewWidget(); }
     else if (p0 === "widget") { title = "Widget"; html = viewWidget(); }
     else if (p0 === "reglages") { title = "Réglages"; html = viewSettings(); }
@@ -1281,10 +1293,10 @@ function render() {
   } catch (e) { console.error(e); html = `<div class="card">Erreur : ${esc(e.message)} <a href="#/g">Accueil</a></div>`; }
   renderTabs(tab, p0 === "rev" ? "rev/" : "");
   $("#app").innerHTML = html; $("#title").textContent = title; document.body.classList.toggle("inquiz", p0 === "quiz" && !!SESSION && SESSION.pos < SESSION.ids.length);
-  const nav = TABS.some(t => t.id === p0) || p0 === "quiz" || p0 === "msp" || p0 === "ortho" ? "g" : ["rev", "fiche", "fiches", "vert", "nx"].includes(p0) ? "fiches" : p0 === "widget" ? "reglages" : p0;
+  const nav = TABS.some(t => t.id === p0) || p0 === "quiz" || p0 === "msp" || p0 === "ortho" ? "g" : ["rev", "fiche", "fiches", "vert", "nx"].includes(p0) ? "fiches" : p0 === "widget" ? "reglages" : p0 === "patho" ? "garderie" : p0;
   document.querySelectorAll(".bottom-nav a").forEach(a => a.classList.toggle("active", a.dataset.n === nav));
   if (p0 === "reglages") offlineInfo();
-  fitStage(); parkStart(); offCard(); fitStage(); hydrateImgs(); hydrateArts(); LAST = location.hash;
+  fitStage(); parkStart(); offCard(); fitStage(); hydrateImgs(); hydrateArts(); if (p0 === "patho" && p1) pathoFrameWatch(); LAST = location.hash;
   if (scrollTo) document.getElementById(scrollTo)?.scrollIntoView({ block: "start" }); else window.scrollTo(0, same ? y : 0);
   if (p0 === "quiz") { const n = document.getElementById("nextBtn"); if (n && SESSION && SESSION.answered != null) n.focus({ preventScroll: true }); }
 }
@@ -1305,6 +1317,7 @@ async function offlineInfo() { // état réel du stockage hors ligne
 }
 // ======================== Actions ========================
 const zoneStart = (z, l) => { l = shuffle(l.map(q => q.id)); if (SET.len < 100) l = l.slice(0, SET.len); startSession("corps", "todo", l, "Zone : " + ZONES[z]); };
+if (window.PATHO_ACT) setTimeout(() => Object.assign(ACT, window.PATHO_ACT));
 const ACT = {
   zone: el => { const z = el.dataset.z; ZOPEN = ZOPEN === z && el.dataset.from ? null : z; if (ZOPEN) OPENS.zprog = true; render(); if (ZOPEN) document.getElementById("z-" + z)?.scrollIntoView({ behavior: "smooth", block: "start" }); },
   bview: el => { BODY.view = el.dataset.v; save(K_BODY, BODY); render(); },
@@ -1482,8 +1495,8 @@ if (retro.length) toast(`🎁 ${plural(retro.length, "accessoire")} pour ton com
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch {}
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 const feedFull = id => { const c = PET.care[id]; return !!(c && c.lastFedDay === todayKey() && (c.fedToday === undefined ? 1 : c.fedToday) >= FEED_MAX); };
-const feedBtn = (id, st) => { const full = feedFull(id); return `<button class="sm" data-act="feedOne" data-id="${id}" ${full || !(DAILY.kibbles > 0) ? "disabled" : ""} ${st ? `style="${st}"` : ""} title="Donner une croquette">${full ? "😋 Rassasié" : `🥣 Nourrir (${DAILY.kibbles || 0})`}</button>`; };
-setTimeout(() => { try { orthoGifts(); mspGifts(); totorHello(); } catch (e) { console.error(e); } }, 1800);
-window.addEventListener("storage", e => { if (e.key === "revanat-ortho-v1") orthoGifts(); if (e.key === K_MSP) mspGifts(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { orthoGifts(); mspGifts(); totorHello(); } });
+const feedBtn = (id, st) => { if (pathoGrows(id)) return `<a class="btn sm" href="#/patho/${id}" ${st ? `style="${st}"` : ""} title="Il grandit quand tu réponds à ses questions">💬 Ses questions</a>`; const full = feedFull(id); return `<button class="sm" data-act="feedOne" data-id="${id}" ${full || !(DAILY.kibbles > 0) ? "disabled" : ""} ${st ? `style="${st}"` : ""} title="Donner une croquette">${full ? "😋 Rassasié" : `🥣 Nourrir (${DAILY.kibbles || 0})`}</button>`; };
+setTimeout(() => { try { orthoGifts(); mspGifts(); pathoKidsSync(); totorHello(); } catch (e) { console.error(e); } }, 1800);
+window.addEventListener("storage", e => { if (e.key === "revanat-ortho-v1") orthoGifts(); if (e.key === K_MSP) mspGifts(); if (e.key === "revanat-ortho-v1" || e.key === K_MSP) pathoKidsSync(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { orthoGifts(); mspGifts(); pathoKidsSync(); totorHello(); } });
 window.addEventListener("hashchange", () => { orthoGifts(); totorHello(); });

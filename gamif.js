@@ -64,7 +64,7 @@
   // (le parc agrandi, son décor et ses jeux animés sont maintenant dans app.js et parc2.js)
   // ---------------------------------------------------------------- croquettes : de quoi nourrir toute la garderie
   const FULL = () => ART.HFED[ART.HFED.length - 1]; // 40 croquettes pour qu'un enfant ait fini de grandir
-  const growing = () => PET.kids.filter(id => ((PET.care[id] || {}).fedDays || 0) < FULL()).length;
+  const growing = () => PET.kids.filter(id => ((PET.care[id] || {}).fedDays || 0) < FULL() && !(typeof pathoGrows === "function" && pathoGrows(id))).length; // les enfants des pathologies grandissent avec leurs questions, pas avec des croquettes
   const SURPRISE_EVERY = 15, BONUS_EVERY = 8; // questions plus dures : surprises et bonus plus fréquents
   PET.gx = { drop: null, n20: 0, n40: 0, ...(PET.gx || {}) };
   const baseGood = goodAnswer;
